@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cipher Clash: Hangul vs AI</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        margin: 0;
+        background-color: #f4f4f4;
+      }
+      #chat-container {
+        width: 80%;
+        max-width: 600px;
+        height: 70vh;
+        border: 1px solid #ccc;
+        background-color: white;
+        border-radius: 10px;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+        display: flex;
+        flex-direction: column;
+      }
+      #chat-log {
+        flex-grow: 1;
+        padding: 20px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+      }
+      .user-message,
+      .gemini-message {
+        margin-bottom: 10px;
+        padding: 8px 12px;
+        border-radius: 15px;
+        max-width: 80%;
+        word-wrap: break-word;
+      }
+      .user-message {
+        background-color: #007bff;
+        color: white;
+        align-self: flex-end;
+      }
+      .gemini-message {
+        background-color: #e2e2e2;
+        color: black;
+        align-self: flex-start;
+      }
+      .gemini-message img {
+        max-width: 100%;
+        height: auto;
+        border-radius: 8px;
+        margin-top: 5px;
+      }
+      #input-container {
+        display: flex;
+        padding: 10px;
+        border-top: 1px solid #ccc;
+      }
+      #message-input {
+        flex-grow: 1;
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 20px;
+        outline: none;
+      }
+      #send-button,
+      #image-button {
+        padding: 10px 15px;
+        border: none;
+        border-radius: 20px;
+        cursor: pointer;
+        margin-left: 5px;
+      }
+      #send-button {
+        background-color: #007bff;
+        color: white;
+      }
+      #image-button {
+        background-color: #28a745;
+        color: white;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Gemini Chatbot</h1>
+    <div id="chat-container">
+      <div id="chat-log"></div>
+      <form id="input-form" autocomplete="off" style="margin: 0">
+        <div id="input-container">
+          <input
+            type="text"
+            id="message-input"
+            placeholder="메시지 입력..."
+            autocomplete="off"
+          />
+          <button type="button" id="image-button">🖼️</button>
+          <button type="submit" id="send-button">전송</button>
+        </div>
+      </form>
+    </div>
+    <script>
+      document
+        .getElementById('send-button')
+        .addEventListener('click', sendMessage);
+
+      document
+        .getElementById('input-form')
+        .addEventListener('submit', function (e) {
+          e.preventDefault();
+          sendMessage();
+        });
+
+      document
+        .getElementById('message-input')
+        .addEventListener('keypress', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            sendMessage();
+          }
+        });
+
+      document.getElementById('image-button').addEventListener('click', () => {
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/*';
+        fileInput.onchange = (e) => {
+          const file = e.target.files[0];
+          if (file) {
+            uploadImage(file);
+          }
+        };
+        fileInput.click();
+      });
+
+      async function sendMessage() {
+        const messageInput = document.getElementById('message-input');
+        const message = messageInput.value;
+        if (message.trim() === '') return;
+
+        appendMessage(message, 'user');
+        messageInput.value = '';
+
+        const chatLog = document.getElementById('chat-log');
+        const geminiDiv = document.createElement('div');
+        geminiDiv.classList.add('gemini-message');
+        chatLog.appendChild(geminiDiv);
+        chatLog.scrollTop = chatLog.scrollHeight;
+
+        try {
+          const response = await fetch('http://localhost:3000/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message }),
+          });
+
+          if (!response.body) {
+            geminiDiv.textContent = '실시간 응답 스트림을 받을 수 없습니다.';
+            return;
+          }
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            // SSE 형식 파싱
+            const lines = buffer.split('\n\n');
+            buffer = lines.pop(); // 남은 데이터는 다음 chunk에서 이어서 처리
+            for (const line of lines) {
+              if (line.startsWith('data: ')) {
+                const text = line.replace('data: ', '');
+                geminiDiv.textContent += text;
+                chatLog.scrollTop = chatLog.scrollHeight;
+              }
+            }
+          }
+        } catch (e) {
+          geminiDiv.textContent = '서버와 통신 중 오류가 발생했습니다.';
+        }
+      }
+
+      async function uploadImage(file) {
+        const formData = new FormData();
+        const messageInput = document.getElementById('message-input');
+        formData.append('image', file);
+        formData.append('message', messageInput.value || '이미지 분석');
+
+        appendMessage(`🖼️ ${file.name} 전송...`, 'user');
+        messageInput.value = '';
+
+        try {
+          const response = await fetch('http://localhost:3000/chat', {
+            method: 'POST',
+            body: formData,
+          });
+
+          if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            appendMessage(
+              errorData.error || `오류 발생: ${response.status}`,
+              'gemini'
+            );
+            return;
+          }
+
+          // 이미지 응답도 SSE로 받으려면 아래처럼 처리
+          if (
+            response.headers.get('content-type')?.includes('text/event-stream')
+          ) {
+            const chatLog = document.getElementById('chat-log');
+            const geminiDiv = document.createElement('div');
+            geminiDiv.classList.add('gemini-message');
+            chatLog.appendChild(geminiDiv);
+            chatLog.scrollTop = chatLog.scrollHeight;
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+
+              const lines = buffer.split('\n\n');
+              buffer = lines.pop();
+              for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                  const text = line.replace('data: ', '');
+                  geminiDiv.textContent += text;
+                  chatLog.scrollTop = chatLog.scrollHeight;
+                }
+              }
+            }
+          } else {
+            const data = await response.json();
+            appendMessage(data.text, 'gemini');
+          }
+        } catch (e) {
+          appendMessage('서버와 통신 중 오류가 발생했습니다.', 'gemini');
+        }
+      }
+
+      function appendMessage(text, sender) {
+        const chatLog = document.getElementById('chat-log');
+        const messageDiv = document.createElement('div');
+        messageDiv.classList.add(sender + '-message');
+        messageDiv.textContent = text;
+        chatLog.appendChild(messageDiv);
+        chatLog.scrollTop = chatLog.scrollHeight;
+      }
+    </script>
+  </body>
+</html>
